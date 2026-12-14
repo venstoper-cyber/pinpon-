@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>かんたんタップ卓球ラリー</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js (効果音生成用) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Google Fonts: M PLUS Rounded 1c (親しみやすい丸ゴシック) -->
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;900&display=swap" rel="stylesheet">
+    <style>
+        /* カスタムスタイルとゲーム用アニメーション */
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            touch-action: manipulation; /* ダブルタップズーム防止 */
+            user-select: none; /* テキスト選択防止 */
+            -webkit-user-select: none;
+            overflow: hidden;
+            background: radial-gradient(circle at center, #1e293b 0%, #0f172a 100%);
+        }
+
+        /* キャンバスのレスポンシブ設定 */
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        /* 3D風の立体的なボタン */
+        .btn-3d {
+            transition: all 0.1s ease;
+            box-shadow: 0 6px 0 #b45309, 0 10px 20px rgba(0, 0, 0, 0.4);
+        }
+        .btn-3d:active {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 #b45309, 0 4px 10px rgba(0, 0, 0, 0.4);
+        }
+
+        /* 判定テキストのアニメーション */
+        @keyframes popUp {
+            0% { transform: translate(-50%, -20%) scale(0.5); opacity: 0; }
+            40% { transform: translate(-50%, -50%) scale(1.2); opacity: 1; }
+            100% { transform: translate(-50%, -80%) scale(1); opacity: 0; }
+        }
+        .animate-popup {
+            animation: popUp 0.7s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+
+        /* パルスアニメーション（タップ促進用） */
+        @keyframes gentlePulse {
+            0%, 100% { transform: scale(1); opacity: 0.9; }
+            50% { transform: scale(1.05); opacity: 1; }
+        }
+        .animate-gentle-pulse {
+            animation: gentlePulse 1.5s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="w-screen h-screen flex flex-col items-center justify-between text-white relative">
+
+    <!-- ヘッダーエリア：スコアとベスト記録表示 -->
+    <header class="w-full max-w-4xl px-4 py-3 flex justify-between items-center z-10 pointer-events-none">
+        <!-- 現在のラリー数 -->
+        <div class="bg-slate-800/80 backdrop-blur-md border-2 border-slate-600 rounded-2xl px-5 py-2 shadow-lg flex items-center gap-3">
+            <span class="text-sm sm:text-base text-slate-300 font-bold">ラリー</span>
+            <span id="scoreDisplay" class="text-3xl sm:text-4xl font-black text-amber-400">0</span>
+            <span class="text-sm sm:text-base text-slate-300 font-bold">回</span>
+        </div>
+
+        <!-- タイトルバッジ（PC/タブレット横画面用） -->
+        <div class="hidden sm:flex items-center gap-2 bg-emerald-600/90 px-4 py-1.5 rounded-full shadow-md border border-emerald-400">
+            <span class="text-xl">🏓</span>
+            <span class="font-bold tracking-wider text-sm">かんたんタップ卓球</span>
+        </div>
+
+        <!-- ベスト記録 & サウンド切替 -->
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <div class="bg-slate-800/80 backdrop-blur-md border-2 border-slate-600 rounded-2xl px-4 py-2 shadow-lg flex items-center gap-2">
+                <span class="text-xs sm:text-sm text-slate-300 font-bold">ベスト</span>
+                <span id="bestScoreDisplay" class="text-xl sm:text-2xl font-black text-emerald-400">0</span>
+            </div>
+            <!-- 音声オン/オフボタン -->
+            <button id="soundToggleBtn" class="bg-slate-800/90 hover:bg-slate-700 border-2 border-slate-600 rounded-2xl p-3 shadow-lg active:scale-95 transition" aria-label="音声切り替え">
+                <span id="soundIcon" class="text-xl sm:text-2xl">🔊</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- メインゲームキャンバスコンテナ -->
+    <main id="gameContainer" class="relative flex-1 w-full max-w-4xl flex items-center justify-center overflow-hidden">
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- 判定フィードバック表示（ナイス！・パーフェクト！など） -->
+        <div id="judgmentOverlay" class="pointer-events-none absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center z-20"></div>
+
+        <!-- スタート画面オーバーレイ -->
+        <div id="startScreen" class="absolute inset-0 bg-slate-900/75 backdrop-blur-sm flex flex-col items-center justify-center p-6 z-30 transition-opacity duration-300">
+            <div class="bg-slate-800 border-4 border-emerald-500 rounded-3xl p-6 sm:p-10 max-w-md w-full text-center shadow-2xl">
+                <div class="text-6xl sm:text-7xl mb-4 animate-bounce">🏓</div>
+                <h1 class="text-3xl sm:text-4xl font-black text-white mb-3 tracking-wide">
+                    かんたん<br><span class="text-amber-400">タップ卓球</span>
+                </h1>
+                <p class="text-slate-300 text-base sm:text-lg mb-6 leading-relaxed">
+                    ボールが手前の<span class="text-amber-300 font-bold">光るエリア</span>に来たら<br>
+                    画面のどこでも<span class="text-emerald-400 font-bold text-xl">タップ！</span><br>
+                    みんなでラリーを続けよう！
+                </p>
+                <button id="startBtn" class="btn-3d w-full bg-amber-500 hover:bg-amber-400 text-slate-900 font-black text-2xl sm:text-3xl py-4 px-8 rounded-2xl cursor-pointer">
+                    スタート！
+                </button>
+            </div>
+        </div>
+
+        <!-- ゲームオーバー（ラリー終了）オーバーレイ -->
+        <div id="gameOverScreen" class="hidden absolute inset-0 bg-slate-900/80 backdrop-blur-sm flex flex-col items-center justify-center p-6 z-30">
+            <div class="bg-slate-800 border-4 border-amber-500 rounded-3xl p-6 sm:p-10 max-w-md w-full text-center shadow-2xl">
+                <div id="resultEmoji" class="text-6xl mb-3">👏</div>
+                <h2 id="resultTitle" class="text-2xl sm:text-3xl font-black text-white mb-2">ナイスラリー！</h2>
+                
+                <div class="bg-slate-900/80 rounded-2xl p-4 my-5 border border-slate-700">
+                    <p class="text-slate-400 text-sm font-bold mb-1">つづいた回数</p>
+                    <p class="text-5xl sm:text-6xl font-black text-amber-400">
+                        <span id="finalScore">0</span><span class="text-2xl text-white ml-1">回</span>
+                    </p>
+                    <p id="newRecordBadge" class="hidden mt-2 inline-block bg-rose-500 text-white text-xs font-black px-3 py-1 rounded-full animate-pulse">
+                        🎉 新記録達成！ 🎉
+                    </p>
+                </div>
+
+                <button id="retryBtn" class="btn-3d w-full bg-amber-500 hover:bg-amber-400 text-slate-900 font-black text-2xl sm:text-3xl py-4 px-8 rounded-2xl cursor-pointer">
+                    もういちど遊ぶ
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- フッター：タブレット用大きなタップガイドボタン -->
+    <footer class="w-full max-w-4xl px-4 pb-4 pt-2 z-10">
+        <button id="tapActionArea" class="w-full bg-gradient-to-r from-emerald-500 to-teal-500 active:from-emerald-600 active:to-teal-600 border-b-4 border-emerald-700 active:border-b-0 active:translate-y-1 text-white font-black text-xl sm:text-2xl py-4 sm:py-5 rounded-2xl shadow-lg flex items-center justify-center gap-3 transition-all cursor-pointer">
+            <span class="text-2xl sm:text-3xl">👆</span>
+            <span>画面のどこでもタップで打ち返す！</span>
+        </button>
+    </footer>
+
+    <script>
+        /**
+         * かんたんタップ卓球ラリー
+         * タブレット端末向けに最適化されたワンタップ操作の卓球ゲーム
+         */
+
+        // ==========================================
+        // 1. サウンド管理クラス (Tone.js を使用)
+        // ==========================================
+        class SoundManager {
+            constructor() {
+                this.enabled = true;
+                this.initialized = false;
+                this.synth = null;
+                this.noiseSynth = null;
+            }
+
+            // ユーザーの最初のタップ時にAudioContextを初期化
+            async init() {
+                if (this.initialized) return;
+                try {
+                    await Tone.start();
+                    // ピンポン玉の軽快な音用シンセサイザー
+                    this.synth = new Tone.Synth({
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.005, decay: 0.1, sustain: 0, release: 0.1 }
+                    }).toDestination();
+
+                    // バウンド音用の柔らかい音
+                    this.bounceSynth = new Tone.MembraneSynth({
+                        pitchDecay: 0.02,
+                        octaves: 2,
+                        envelope: { attack: 0.001, decay: 0.08, sustain: 0 }
+                    }).toDestination();
+                    this.bounceSynth.volume.value = -6;
+
+                    this.initialized = true;
+                } catch (e) {
+                    console.warn("音声の初期化をスキップしました:", e);
+                }
+            }
+
+            // 打ち返し音（タイミングによって音程を変化させる）
+            playHit(quality = 'good') {
+                if (!this.enabled || !this.initialized) return;
+                const now = Tone.now();
+                if (quality === 'perfect') {
+                    // キラキラした高い和音風
+                    this.synth.triggerAttackRelease("C6", "16n", now);
+                    this.synth.triggerAttackRelease("G6", "16n", now + 0.05);
+                } else if (quality === 'good') {
+                    this.synth.triggerAttackRelease("A5", "16n", now);
+                } else {
+                    // 相手の打ち返し音
+                    this.synth.triggerAttackRelease("E5", "16n", now);
+                }
+            }
+
+            // 台にバウンドした音
+            playBounce() {
+                if (!this.enabled || !this.initialized) return;
+                this.bounceSynth.triggerAttackRelease("G4", "32n");
+            }
+
+            // 空振り・ミス音
+            playMiss() {
+                if (!this.enabled || !this.initialized) return;
+                const now = Tone.now();
+                this.synth.triggerAttackRelease("D4", "8n", now);
+                this.synth.triggerAttackRelease("A3", "4n", now + 0.12);
+            }
+        }
+
+        // ==========================================
+        // 2. ゲームエンジン & 描画ロジック
+        // ==========================================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const sound = new SoundManager();
+
+        // UI要素の取得
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const bestScoreDisplay = document.getElementById('bestScoreDisplay');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScore = document.getElementById('finalScore');
+        const newRecordBadge = document.getElementById('newRecordBadge');
+        const resultTitle = document.getElementById('resultTitle');
+        const resultEmoji = document.getElementById('resultEmoji');
+        const judgmentOverlay = document.getElementById('judgmentOverlay');
+        const soundToggleBtn = document.getElementById('soundToggleBtn');
+        const soundIcon = document.getElementById('soundIcon');
+
+        // ゲーム状態変数
+        let gameState = 'START'; // 'START', 'PLAYING', 'GAMEOVER'
+        let score = 0;
+        let bestScore = parseInt(localStorage.getItem('tapTableTennisBest') || '0', 10);
+        bestScoreDisplay.textContent = bestScore;
+
+        // キャンバスサイズ管理
+        let width = 0;
+        let height = 0;
+
+        // 卓球ボールの状態
+        // z: 0.0 (相手コート奥) 〜 1.0 (自分コート手前)
+        let ball = {
+            x: 0,           // 横位置 (-1.0 〜 1.0)
+            targetX: 0,     // 目標横位置
+            startX: 0,      // 打ち出し横位置
+            z: 0.1,         // 奥行き (0: 相手側, 1: 自分側)
+            vz: 0.012,      // 奥行き速度
+            height: 0,      // バウンド高さ (0以上)
+            bounced: false, // 現在のターンでバウンドしたか
+            active: false
+        };
+
+        // ラケットのアニメーション状態
+        let playerRacket = {
+            x: 0,
+            swingProgress: 0, // 0: 待機, >0: スイング中
+            hitFlash: 0
+        };
+
+        let cpuRacket = {
+            x: 0,
+            swingProgress: 0
+        };
+
+        // エフェクト用パーティクル配列
+        let particles = [];
+
+        // タイミング判定のゾーン設定 (z座標ベース：誰でも楽しめるよう広めに設定)
+        const HIT_ZONE_START = 0.62;
+        const HIT_ZONE_END = 1.15;
+        const PERFECT_MIN = 0.80;
+        const PERFECT_MAX = 0.98;
+
+        /**
+         * キャンバスのリサイズ処理（高DPIディスプレイ対応）
+         */
+        function resizeCanvas() {
+            const container = document.getElementById('gameContainer');
+            const rect = container.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+
+            width = rect.width;
+            height = rect.height;
+
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+            ctx.scale(dpr, dpr);
+        }
+
+        /**
+         * 3D奥行き座標(x, z, y)を2D画面座標に変換するプロジェクション関数
+         */
+        function project(nx, nz, ny = 0) {
+            // 卓球台のパースペクティブ設定
+            const tableTopY = height * 0.24;
+            const tableBottomY = height * 0.84;
+            const topHalfWidth = Math.min(width * 0.24, 150);
+            const bottomHalfWidth = Math.min(width * 0.44, 340);
+
+            // z (0〜1) に応じたY座標と横幅の補間（遠近感を強調）
+            const perspectiveZ = Math.pow(nz, 1.15);
+            const screenY = tableTopY + (tableBottomY - tableTopY) * perspectiveZ;
+            const currentHalfWidth = topHalfWidth + (bottomHalfWidth - topHalfWidth) * perspectiveZ;
+
+            const screenX = (width / 2) + nx * currentHalfWidth;
+            // 高さ(ny)の反映（手前ほど大きく見える）
+            const scale = 0.45 + 0.75 * perspectiveZ;
+            const finalY = screenY - (ny * scale);
+
+            return { x: screenX, y: finalY, scale: scale, halfWidth: currentHalfWidth };
+        }
+
+        /**
+         * パーティクル（火花・キラキラ）の生成
+         */
+        function createParticles(x, y, color, count = 15) {
+            for (let i = 0; i < count; i++) {
+                const angle = (Math.PI * 2 * i) / count + (Math.random() * 0.5);
+                const speed = 2 + Math.random() * 6;
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed - 2,
+                    life: 1.0,
+                    color: color,
+                    size: 4 + Math.random() * 5
+                });
+            }
+        }
+
+        /**
+         * 画面中央に判定文字をポップアップ表示
+         */
+        function showJudgment(text, colorClass) {
+            judgmentOverlay.innerHTML = `<div class="text-4xl sm:text-6xl font-black drop-shadow-[0_4px_4px_rgba(0,0,0,0.8)] ${colorClass} animate-popup whitespace-nowrap">${text}</div>`;
+        }
+
+        /**
+         * ゲームの初期化と開始
+         */
+        function startGame(e) {
+            if (e) {
+                e.stopPropagation();
+                if (e.type === 'touchstart') {
+                    e.preventDefault();
+                }
+            }
+
+            // 音声の初期化はバックグラウンドで実行（ブロックしない）
+            sound.init();
+
+            score = 0;
+            scoreDisplay.textContent = score;
+            particles = [];
+
+            // ボールを相手側からサーブする状態で開始
+            ball.x = 0;
+            ball.startX = 0;
+            ball.targetX = (Math.random() - 0.5) * 0.8;
+            ball.z = 0.05;
+            ball.vz = 0.011; // 最初はゆっくりで打ちやすい速度
+            ball.bounced = false;
+            ball.active = true;
+
+            cpuRacket.x = 0;
+            cpuRacket.swingProgress = 1.0;
+            playerRacket.x = 0;
+            playerRacket.swingProgress = 0;
+
+            gameState = 'PLAYING';
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            sound.playHit('cpu');
+        }
+
+        /**
+         * ゲームオーバー処理
+         */
+        function triggerGameOver(reasonText) {
+            if (gameState !== 'PLAYING') return;
+            gameState = 'GAMEOVER';
+            ball.active = false;
+            sound.playMiss();
+
+            showJudgment(reasonText, 'text-rose-400');
+
+            // ベストスコア更新チェック
+            let isNewRecord = false;
+            if (score > bestScore) {
+                bestScore = score;
+                localStorage.setItem('tapTableTennisBest', bestScore.toString());
+                bestScoreDisplay.textContent = bestScore;
+                isNewRecord = true;
+            }
+
+            // 少し間を置いて結果画面を表示
+            setTimeout(() => {
+                finalScore.textContent = score;
+                if (isNewRecord && score > 0) {
+                    newRecordBadge.classList.remove('hidden');
+                } else {
+                    newRecordBadge.classList.add('hidden');
+                }
+
+                // スコアに応じた褒め言葉
+                if (score >= 30) {
+                    resultEmoji.textContent = '🏆';
+                    resultTitle.textContent = '卓球マスター！すごい！';
+                } else if (score >= 15) {
+                    resultEmoji.textContent = '🎉';
+                    resultTitle.textContent = 'とっても上手！大記録！';
+                } else if (score >= 5) {
+                    resultEmoji.textContent = '👏';
+                    resultTitle.textContent = 'ナイスラリー！';
+                } else {
+                    resultEmoji.textContent = '🏓';
+                    resultTitle.textContent = 'ドンマイ！もう一回！';
+                }
+
+                gameOverScreen.classList.remove('hidden');
+            }, 650);
+        }
+
+        /**
+         * プレイヤーのタップ操作処理
+         */
+        function handlePlayerTap(e) {
+            // ボタン要素のタップ時はゲーム内タップ処理をスキップ（スタートボタン等を正常に動作させる）
+            if (e && e.target && e.target.closest('button') && e.target.closest('button').id !== 'tapActionArea') {
+                return;
+            }
+
+            if (e && e.type === 'touchstart') {
+                e.preventDefault(); // タッチ時のゴーストクリック防止
+            }
+
+            if (gameState !== 'PLAYING') return;
+
+            // ラケットを振るアニメーション開始
+            playerRacket.swingProgress = 1.0;
+
+            // ボールが自分に向かってきているかチェック
+            if (ball.vz > 0) {
+                // 打ち返し可能エリア内か判定
+                if (ball.z >= HIT_ZONE_START && ball.z <= HIT_ZONE_END) {
+                    // ヒット成功！
+                    score++;
+                    scoreDisplay.textContent = score;
+
+                    // パーフェクト判定かグッド判定か
+                    const isPerfect = (ball.z >= PERFECT_MIN && ball.z <= PERFECT_MAX);
+                    const proj = project(ball.x, ball.z, ball.height);
+
+                    if (isPerfect) {
+                        sound.playHit('perfect');
+                        showJudgment('パーフェクト！✨', 'text-amber-300');
+                        createParticles(proj.x, proj.y, '#fbbf24', 22);
+                        playerRacket.hitFlash = 1.0;
+                    } else {
+                        sound.playHit('good');
+                        showJudgment('ナイス！👍', 'text-emerald-300');
+                        createParticles(proj.x, proj.y, '#34d399', 12);
+                    }
+
+                    // ボールを相手コートへ打ち返す
+                    ball.startX = ball.x;
+                    // 相手が必ず打ち返せる範囲にランダムに飛ばす
+                    ball.targetX = (Math.random() - 0.5) * 1.1;
+                    ball.bounced = false;
+
+                    // ラリーが続くごとに少しずつスピードアップ（上限ありで誰でも楽しめる速度）
+                    const speedBoost = Math.min(score * 0.00025, 0.0085);
+                    const baseSpeed = isPerfect ? 0.0145 : 0.0125;
+                    ball.vz = -(baseSpeed + speedBoost);
+
+                } else if (ball.z < HIT_ZONE_START) {
+                    // 早すぎるタップ（空振り警告：即ゲームオーバーにせず、視覚的に教える優しさ設計）
+                    // ※もし連続で早押ししても、ボールが通り過ぎなければまだチャンスがある！
+                    showJudgment('ちょっと早いよ！', 'text-sky-300');
+                }
+            }
+        }
+
+        /**
+         * 毎フレームの物理・状態更新
+         */
+        function update() {
+            // ラケットアニメーションの減衰
+            if (playerRacket.swingProgress > 0) {
+                playerRacket.swingProgress = Math.max(0, playerRacket.swingProgress - 0.08);
+            }
+            if (playerRacket.hitFlash > 0) {
+                playerRacket.hitFlash = Math.max(0, playerRacket.hitFlash - 0.06);
+            }
+            if (cpuRacket.swingProgress > 0) {
+                cpuRacket.swingProgress = Math.max(0, cpuRacket.swingProgress - 0.08);
+            }
+
+            // パーティクルの更新
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.25; // 重力
+                p.life -= 0.035;
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+
+            if (gameState !== 'PLAYING' || !ball.active) return;
+
+            // ボールの奥行き移動
+            ball.z += ball.vz;
+
+            // ボールの横移動（線形補間）
+            if (ball.vz > 0) {
+                // 相手(0) -> 自分(1)
+                const progress = Math.min(Math.max(ball.z, 0), 1);
+                ball.x = ball.startX + (ball.targetX - ball.startX) * progress;
+                // プレイヤーのラケットもボールの横位置に自動追尾（だからタップだけでOK！）
+                playerRacket.x += (ball.x - playerRacket.x) * 0.25;
+            } else {
+                // 自分(1) -> 相手(0)
+                const progress = Math.min(Math.max(1 - ball.z, 0), 1);
+                ball.x = ball.startX + (ball.targetX - ball.startX) * progress;
+                // 相手のラケットもボールを追尾
+                cpuRacket.x += (ball.x - cpuRacket.x) * 0.25;
+            }
+
+            // 放物線（バウンド軌道）の計算
+            // 各コートで1回バウンドする自然な山なり軌道
+            if (ball.vz > 0) {
+                // 手前に来るとき：z=0.72付近でバウンド
+                if (ball.z < 0.72) {
+                    const t = ball.z / 0.72;
+                    ball.height = Math.sin(t * Math.PI) * 95;
+                } else {
+                    if (!ball.bounced) {
+                        ball.bounced = true;
+                        sound.playBounce();
+                    }
+                    const t = (ball.z - 0.72) / 0.35;
+                    ball.height = Math.sin(Math.min(t, 1) * Math.PI * 0.7) * 55;
+                }
+            } else {
+                // 奥へ行くとき：z=0.28付近でバウンド
+                if (ball.z > 0.28) {
+                    const t = (1 - ball.z) / 0.72;
+                    ball.height = Math.sin(t * Math.PI) * 95;
+                } else {
+                    if (!ball.bounced) {
+                        ball.bounced = true;
+                        sound.playBounce();
+                    }
+                    const t = (0.28 - ball.z) / 0.28;
+                    ball.height = Math.sin(Math.min(t, 1) * Math.PI * 0.7) * 50;
+                }
+            }
+
+            // 相手（CPU）の打ち返し処理 (z <= 0.04)
+            if (ball.vz < 0 && ball.z <= 0.04) {
+                ball.z = 0.04;
+                ball.startX = ball.x;
+                ball.targetX = (Math.random() - 0.5) * 1.1;
+                ball.bounced = false;
+
+                // 相手が打ち返す速度（現在のスコアに応じて少しずつ変化）
+                const speedBoost = Math.min(score * 0.00025, 0.008);
+                ball.vz = 0.0115 + speedBoost;
+
+                cpuRacket.swingProgress = 1.0;
+                sound.playHit('cpu');
+            }
+
+            // プレイヤーの見逃し判定 (z > HIT_ZONE_END)
+            if (ball.vz > 0 && ball.z > HIT_ZONE_END) {
+                triggerGameOver('おしい！通り過ぎた！');
+            }
+        }
+
+        /**
+         * ゲーム画面の描画処理
+         */
+        function draw() {
+            ctx.clearRect(0, 0, width, height);
+
+            // 1. 卓球台の描画
+            const pTopLeft = project(-1, 0);
+            const pTopRight = project(1, 0);
+            const pBottomLeft = project(-1, 1);
+            const pBottomRight = project(1, 1);
+
+            // 台の影・厚み（立体感）
+            ctx.fillStyle = '#0f172a';
+            ctx.beginPath();
+            ctx.moveTo(pBottomLeft.x, pBottomLeft.y);
+            ctx.lineTo(pBottomRight.x, pBottomRight.y);
+            ctx.lineTo(pBottomRight.x, pBottomRight.y + 18);
+            ctx.lineTo(pBottomLeft.x, pBottomLeft.y + 18);
+            ctx.closePath();
+            ctx.fill();
+
+            // 台の表面（鮮やかな卓球ブルー）
+            const tableGrad = ctx.createLinearGradient(0, pTopLeft.y, 0, pBottomLeft.y);
+            tableGrad.addColorStop(0, '#1d4ed8');
+            tableGrad.addColorStop(1, '#2563eb');
+            ctx.fillStyle = tableGrad;
+            ctx.beginPath();
+            ctx.moveTo(pTopLeft.x, pTopLeft.y);
+            ctx.lineTo(pTopRight.x, pTopRight.y);
+            ctx.lineTo(pBottomRight.x, pBottomRight.y);
+            ctx.lineTo(pBottomLeft.x, pBottomLeft.y);
+            ctx.closePath();
+            ctx.fill();
+
+            // 2. タップタイミングの「光るヒットゾーン」を手前コートに描画
+            const zoneStartL = project(-1, HIT_ZONE_START);
+            const zoneStartR = project(1, HIT_ZONE_START);
+            const zoneEndL = project(-1, 1.0);
+            const zoneEndR = project(1, 1.0);
+
+            // ボールがゾーン内にあるときは明るく光らせる！
+            const isBallInZone = (ball.vz > 0 && ball.z >= HIT_ZONE_START && ball.z <= HIT_ZONE_END);
+            ctx.fillStyle = isBallInZone ? 'rgba(251, 191, 36, 0.45)' : 'rgba(52, 211, 153, 0.22)';
+            ctx.beginPath();
+            ctx.moveTo(zoneStartL.x, zoneStartL.y);
+            ctx.lineTo(zoneStartR.x, zoneStartR.y);
+            ctx.lineTo(zoneEndR.x, zoneEndR.y);
+            ctx.lineTo(zoneEndL.x, zoneEndL.y);
+            ctx.closePath();
+            ctx.fill();
+
+            // ゾーン内のガイドテキスト（「今だ！タップ！」）
+            if (isBallInZone && gameState === 'PLAYING') {
+                const centerZone = project(0, 0.85);
+                ctx.save();
+                ctx.fillStyle = '#fef08a';
+                ctx.font = `900 ${Math.round(22 * centerZone.scale)}px "M PLUS Rounded 1c", sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('今だ！タップ！', centerZone.x, centerZone.y);
+                ctx.restore();
+            }
+
+            // 台の白線（外枠とセンターライン）
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(pTopLeft.x, pTopLeft.y);
+            ctx.lineTo(pTopRight.x, pTopRight.y);
+            ctx.lineTo(pBottomRight.x, pBottomRight.y);
+            ctx.lineTo(pBottomLeft.x, pBottomLeft.y);
+            ctx.closePath();
+            ctx.stroke();
+
+            // センターライン
+            const pMidTop = project(0, 0);
+            const pMidBottom = project(0, 1);
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(pMidTop.x, pMidTop.y);
+            ctx.lineTo(pMidBottom.x, pMidBottom.y);
+            ctx.stroke();
+
+            // 3. 相手（CPU）のラケット描画（奥側）
+            drawRacket(cpuRacket.x, -0.05, cpuRacket.swingProgress, false);
+
+            // 4. ネットの描画 (z = 0.5)
+            const netLeft = project(-1.08, 0.5);
+            const netRight = project(1.08, 0.5);
+            const netHeight = 28 * netLeft.scale;
+
+            // ネットの網目背景
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.fillRect(netLeft.x, netLeft.y - netHeight, netRight.x - netLeft.x, netHeight);
+
+            // ネットの上端白帯
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(netLeft.x, netLeft.y - netHeight);
+            ctx.lineTo(netRight.x, netRight.y - netHeight);
+            ctx.stroke();
+
+            // ネットの支柱
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(netLeft.x - 4, netLeft.y - netHeight - 2, 8, netHeight + 4);
+            ctx.fillRect(netRight.x - 4, netRight.y - netHeight - 2, 8, netHeight + 4);
+
+            // 5. 卓球ボールとその影の描画
+            if (ball.active || gameState === 'START') {
+                const shadowPos = project(ball.x, ball.z, 0);
+                const ballPos = project(ball.x, ball.z, ball.height);
+                const ballRadius = Math.max(8, 16 * ballPos.scale);
+
+                // 台の上の影（高さに応じて薄く・小さくなる）
+                const shadowScale = Math.max(0.4, 1 - ball.height / 180);
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+                ctx.beginPath();
+                ctx.ellipse(
+                    shadowPos.x,
+                    shadowPos.y,
+                    ballRadius * shadowScale,
+                    ballRadius * 0.5 * shadowScale,
+                    0, 0, Math.PI * 2
+                );
+                ctx.fill();
+
+                // ボール本体（視認性の高いオレンジイエロー）
+                const ballGrad = ctx.createRadialGradient(
+                    ballPos.x - ballRadius * 0.3,
+                    ballPos.y - ballRadius * 0.3,
+                    ballRadius * 0.1,
+                    ballPos.x,
+                    ballPos.y,
+                    ballRadius
+                );
+                ballGrad.addColorStop(0, '#ffffff');
+                ballGrad.addColorStop(0.3, '#fde047');
+                ballGrad.addColorStop(1, '#f59e0b');
+
+                ctx.fillStyle = ballGrad;
+                ctx.beginPath();
+                ctx.arc(ballPos.x, ballPos.y, ballRadius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // ヒットゾーン内ならボールの周りにターゲットリングを表示
+                if (isBallInZone) {
+                    ctx.strokeStyle = '#fef08a';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(ballPos.x, ballPos.y, ballRadius + 6, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+            }
+
+            // 6. プレイヤーのラケット描画（手前側）
+            drawRacket(playerRacket.x, 1.02, playerRacket.swingProgress, true, playerRacket.hitFlash);
+
+            // 7. パーティクルエフェクトの描画
+            for (const p of particles) {
+                ctx.globalAlpha = Math.max(0, p.life);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1.0;
+        }
+
+        /**
+         * 卓球ラケットのイラスト描画ヘルパー
+         */
+        function drawRacket(nx, nz, swingProgress, isPlayer, flash = 0) {
+            const pos = project(nx, nz, isPlayer ? 25 : 20);
+            const scale = pos.scale * (isPlayer ? 1.15 : 0.95);
+
+            ctx.save();
+            ctx.translate(pos.x, pos.y);
+
+            // スイング時の傾きと前進アニメーション
+            const swingAngle = isPlayer
+                ? (swingProgress > 0 ? -0.6 + (1 - swingProgress) * 1.2 : 0.25)
+                : (swingProgress > 0 ? 0.5 - (1 - swingProgress) * 1.0 : -0.2);
+
+            const swingOffsetY = isPlayer ? -swingProgress * 35 : swingProgress * 20;
+            ctx.translate(0, swingOffsetY);
+            ctx.rotate(swingAngle);
+
+            // グリップ（持ち手）
+            ctx.fillStyle = '#d97706';
+            ctx.beginPath();
+            ctx.roundRect(-7 * scale, 22 * scale, 14 * scale, 32 * scale, 5 * scale);
+            ctx.fill();
+
+            // ラケットのラバー面（赤色）
+            ctx.fillStyle = flash > 0 ? '#fef08a' : (isPlayer ? '#ef4444' : '#334155');
+            ctx.strokeStyle = '#f8fafc';
+            ctx.lineWidth = 3 * scale;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 28 * scale, 32 * scale, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        /**
+         * メインアニメーションループ
+         */
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ==========================================
+        // 3. イベントリスナー設定
+        // ==========================================
+        window.addEventListener('resize', resizeCanvas);
+
+        // スタートボタン & リトライボタン（タッチ・クリック両対応で即座に反応）
+        const startBtn = document.getElementById('startBtn');
+        const retryBtn = document.getElementById('retryBtn');
+        startBtn.addEventListener('touchstart', startGame, { passive: false });
+        startBtn.addEventListener('click', startGame);
+        retryBtn.addEventListener('touchstart', startGame, { passive: false });
+        retryBtn.addEventListener('click', startGame);
+
+        // 音声切り替えボタン
+        soundToggleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            sound.enabled = !sound.enabled;
+            soundIcon.textContent = sound.enabled ? '🔊' : '🔇';
+        });
+
+        // 画面全体（キャンバスおよび下部ボタン）のタップ操作に対応
+        const gameContainer = document.getElementById('gameContainer');
+        const tapActionArea = document.getElementById('tapActionArea');
+
+        // タッチデバイスとマウス両方で遅延なく反応させる
+        gameContainer.addEventListener('touchstart', handlePlayerTap, { passive: false });
+        gameContainer.addEventListener('mousedown', (e) => {
+            if (!e.target.closest('button')) handlePlayerTap(e);
+        });
+
+        tapActionArea.addEventListener('touchstart', handlePlayerTap, { passive: false });
+        tapActionArea.addEventListener('mousedown', handlePlayerTap);
+
+        // キーボードのスペースキーでも遊べるように対応
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                if (gameState === 'PLAYING') {
+                    handlePlayerTap(e);
+                } else if (gameState === 'START' || gameState === 'GAMEOVER') {
+                    startGame();
+                }
+            }
+        });
+
+        // ウィンドウ読み込み完了時に初期化してゲームループ開始
+        window.onload = function () {
+            resizeCanvas();
+            gameLoop();
+        };
+    </script>
+</body>
+</html>
